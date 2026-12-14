@@ -1,5 +1,0 @@
-[submodule "private"]
-	path = private
-	url = git@gitlab.com:pvinis/dotfiles-private.git
-	branch = master
-

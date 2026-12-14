@@ -1,0 +1,16 @@
+# what each feature owns, mackup-style.
+# app paths come from mackup's src/mackup/applications/<app>.cfg:
+#   [configuration_files]     → home_paths        (relative to ~)
+#   [xdg_configuration_files] → xdg_config_paths  (relative to ~/.config)
+# casks/brews get installed when the feature is on. nothing is ever uninstalled.
+catalog:
+  ghostty:
+    casks: [ghostty, font-monaspace]
+    xdg_config_paths:
+      - ghostty/config
+    home_paths:
+      - Library/Application Support/com.mitchellh.ghostty
+
+  ai-accounts:
+    xdg_config_paths:
+      - zsh/conf.d/40-ai-accounts.zsh

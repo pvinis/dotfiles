@@ -1,0 +1,12 @@
+#!/bin/sh
+# chezmoi pipes the current ~/.zshrc in; what this prints becomes the new one.
+# leaves your file alone and appends the snippet loader once.
+tmp=$(mktemp)
+trap 'rm -f "$tmp"' EXIT
+cat >"$tmp"
+cat "$tmp"
+grep -q 'zsh/conf.d' "$tmp" || cat <<'EOF'
+
+# chezmoi-managed snippets, one file per feature
+for f in ~/.config/zsh/conf.d/*.zsh(N); do source "$f"; done
+EOF

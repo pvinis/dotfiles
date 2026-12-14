@@ -1,0 +1,11 @@
+# role → features. a machine picks a role once, then can add/drop single
+# features in ~/.config/chezmoi/chezmoi.toml. edit these lists freely:
+# machines pick the change up on the next `chezmoi update`.
+roles:
+  terminal:
+    - ghostty
+  light:
+    - ghostty
+  workhorse:
+    - ghostty
+    - ai-accounts

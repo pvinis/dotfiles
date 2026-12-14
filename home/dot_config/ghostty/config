@@ -1,0 +1,15 @@
+font-family = Monaspace Argon
+adjust-cell-width = -5%
+font-size = 14
+theme = light:Catppuccin Latte,dark:Catppuccin Mocha
+
+scrollback-limit = 100000
+
+macos-option-as-alt = true
+macos-titlebar-style = native
+
+split-divider-color = black
+
+window-inherit-working-directory = false
+window-save-state = always
+keybind = shift+enter=text:\x1b\r

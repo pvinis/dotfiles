@@ -1,9 +1,0 @@
-[diff]
-  format = "git"
-  pager = "diff-so-fancy"
-
-
-[[textconv]]
-pattern = "**/*.plist"
-command = "plutil"
-args = ["-convert", "xml1", "-o", "-", "-"]

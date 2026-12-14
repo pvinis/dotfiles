@@ -1,6 +1,1 @@
-git-archive.tar.gz
-
-
-.stfolder
-.stignore
-.stversions
+.DS_Store

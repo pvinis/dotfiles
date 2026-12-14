@@ -1,0 +1,9 @@
+{{- /* asked once per machine. answers stay in ~/.config/chezmoi/chezmoi.toml */ -}}
+{{- $role := promptChoiceOnce . "role" "machine role" (list "workhorse" "light" "terminal") -}}
+{{- $add  := promptStringOnce . "add"  "extra features (space separated)" "" -}}
+{{- $drop := promptStringOnce . "drop" "features to drop (space separated)" "" -}}
+
+[data]
+role = {{ $role | quote }}
+add = {{ $add | quote }}
+drop = {{ $drop | quote }}

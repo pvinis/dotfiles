@@ -1,0 +1,17 @@
+{{- $on := includeTemplate "features" . | fromJson -}}
+{{- if eq .chezmoi.os "darwin" -}}
+#!/bin/sh
+# re-runs whenever this rendered list changes. installs only, never removes.
+set -eu
+eval "$(/opt/homebrew/bin/brew shellenv)"
+{{- range $name, $app := .catalog }}
+{{-   if has $name $on }}
+{{-     if hasKey $app "casks" }}{{ range $app.casks }}
+brew list --cask {{ . }} >/dev/null 2>&1 || brew install --cask {{ . }}
+{{-     end }}{{ end }}
+{{-     if hasKey $app "brews" }}{{ range $app.brews }}
+brew list --formula {{ . }} >/dev/null 2>&1 || brew install {{ . }}
+{{-     end }}{{ end }}
+{{-   end }}
+{{- end }}
+{{ end -}}

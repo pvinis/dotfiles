@@ -1,0 +1,14 @@
+{{- /* skip every path owned by a feature this machine doesn't have */ -}}
+{{- $on := includeTemplate "features" . | fromJson -}}
+{{- range $name, $app := .catalog -}}
+{{-   if not (has $name $on) -}}
+{{-     range dig "home_paths" list $app }}
+{{ . }}
+{{ . }}/**
+{{-     end -}}
+{{-     range dig "xdg_config_paths" list $app }}
+.config/{{ . }}
+.config/{{ . }}/**
+{{-     end -}}
+{{-   end -}}
+{{- end }}

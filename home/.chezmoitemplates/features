@@ -1,0 +1,4 @@
+{{- /* role's features + add - drop, as a json list. use: includeTemplate "features" . | fromJson */ -}}
+{{- $f := concat (index .roles .role) (splitList " " .add | compact) | uniq -}}
+{{- range splitList " " .drop | compact }}{{ $f = without $f . }}{{ end -}}
+{{- $f | toJson -}}

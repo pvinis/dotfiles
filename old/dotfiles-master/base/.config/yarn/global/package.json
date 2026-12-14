@@ -1,6 +1,0 @@
-{
-  "dependencies": {
-    "appcenter-cli": "^1.1.9",
-    "react-native-cli": "^2.0.1"
-  }
-}
