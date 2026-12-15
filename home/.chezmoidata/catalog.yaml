@@ -3,6 +3,7 @@
 #   [configuration_files]     → home_paths        (relative to ~)
 #   [xdg_configuration_files] → xdg_config_paths  (relative to ~/.config)
 # casks/brews get installed when the feature is on. nothing is ever uninstalled.
+# present: a glob; if it matches, the app is already there and nothing is installed.
 catalog:
   ghostty:
     casks: [ghostty, font-monaspace]
@@ -14,3 +15,15 @@ catalog:
   ai-accounts:
     xdg_config_paths:
       - zsh/conf.d/40-ai-accounts.zsh
+
+  # `dots`: is this machine in sync with the repo? (dots help)
+  dots:
+    home_paths:
+      - .local/bin/dots
+
+  # SwiftBar menu showing the dots status
+  menubar:
+    casks: [swiftbar]
+    present: /Applications/SwiftBar*.app
+    xdg_config_paths:
+      - swiftbar/dotfiles.5m.sh

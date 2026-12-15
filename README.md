@@ -6,9 +6,9 @@ My machines' config, managed with [chezmoi](https://www.chezmoi.io). Each machin
 
 | role | features |
 |---|---|
-| workhorse | ghostty, ai-accounts |
-| light | ghostty |
-| terminal | ghostty |
+| workhorse | ghostty, dots, menubar, ai-accounts |
+| light | ghostty, dots, menubar |
+| terminal | ghostty, dots |
 
 The lists live in [`home/.chezmoidata/roles.yaml`](home/.chezmoidata/roles.yaml). Change them there and every machine picks it up on its next `chezmoi update`.
 
@@ -51,6 +51,30 @@ Files of features a machine doesn't have are skipped (`home/.chezmoiignore`). Ca
 Snippets that prompt (pickers, `read -k`) must skip themselves when `CLAUDECODE` or `OPENBOT_AGENT_PROCESS` is set, so agent shells don't hang.
 
 ## Day to day
+
+`dots` (feature `dots`, in `~/.local/bin`) tells you where this machine stands:
+
+```text
+$ dots
+dotfiles · blue6 · workhorse (ghostty dots menubar ai-accounts)
+↓ 1 new in the repo (dots update)
+    ghostty: bigger font · purple · 2 hours ago
+✎ 1 edited here, apply would overwrite (dots save, or dots diff)
+    ~/.config/zsh/conf.d/40-ai-accounts.zsh
+```
+
+| state | meaning | fix |
+|---|---|---|
+| ↓ new in the repo | another machine pushed | `dots preview`, `dots update` |
+| ● to apply | repo is ahead of this machine's files | `dots diff`, `dots apply` |
+| ✎ edited here | a managed file was changed in place | `dots save` (into the repo) or `dots apply` (throw away) |
+| ↑ not uploaded | repo has uncommitted or unpushed changes | `dots commit`, `dots push` |
+
+`dots commit` adds a `Machine:` trailer, so the other machines see where a change came from. `dots json` prints the same as JSON.
+
+The `menubar` feature puts this in the menu bar with [SwiftBar](https://github.com/swiftbar/SwiftBar): `~/.config/swiftbar/dotfiles.5m.sh` runs `dots swiftbar` every 5 minutes, and after every `chezmoi apply` / `update` / `re-add`. It checks GitHub at most every 10 minutes. The cask is skipped when any `/Applications/SwiftBar*.app` is already there. The plugin folder is set to `~/.config/swiftbar` only if SwiftBar has none yet.
+
+Plain chezmoi works too:
 
 ```sh
 chezmoi edit ~/.config/ghostty/config      # or edit the file, then: chezmoi re-add

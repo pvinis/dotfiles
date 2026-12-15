@@ -4,8 +4,13 @@
 roles:
   terminal:
     - ghostty
+    - dots
   light:
     - ghostty
+    - dots
+    - menubar
   workhorse:
     - ghostty
+    - dots
+    - menubar
     - ai-accounts

@@ -6,8 +6,9 @@ set -eu
 eval "$(/opt/homebrew/bin/brew shellenv)"
 {{- range $name, $app := .catalog }}
 {{-   if has $name $on }}
+{{-     $present := "" }}{{ if hasKey $app "present" }}{{ $present = $app.present }}{{ end }}
 {{-     if hasKey $app "casks" }}{{ range $app.casks }}
-brew list --cask {{ . }} >/dev/null 2>&1 || brew install --cask {{ . }}
+{{ if $present }}ls -d {{ $present }} >/dev/null 2>&1 || {{ end }}brew list --cask {{ . }} >/dev/null 2>&1 || brew install --cask {{ . }}
 {{-     end }}{{ end }}
 {{-     if hasKey $app "brews" }}{{ range $app.brews }}
 brew list --formula {{ . }} >/dev/null 2>&1 || brew install {{ . }}

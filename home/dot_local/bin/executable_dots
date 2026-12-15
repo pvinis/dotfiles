@@ -1,0 +1,302 @@
+#!/bin/bash
+# dots: is this machine in sync with the dotfiles repo?
+#
+#   dots                 status, for people
+#   dots json            status, for scripts and bots
+#   dots swiftbar        status, as a SwiftBar menu
+#   dots fetch           check GitHub now
+#
+#   dots preview         what pulling from GitHub would change
+#   dots diff [file]     what applying would change
+#   dots apply           apply (chezmoi asks before overwriting files edited here)
+#   dots init            re-read the setup template, keeps this machine's answers
+#   dots update          pull, then apply
+#   dots save            copy files edited here into the repo (chezmoi re-add)
+#   dots commit          commit repo changes, asks for a message
+#   dots push            upload commits to GitHub
+#
+# The status commands only read (and git fetch). Nothing changes unless you
+# run one of the action commands.
+
+set -u
+export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export GIT_TERMINAL_PROMPT=0
+
+CZ=${DOTS_CHEZMOI:-chezmoi}
+FETCH_EVERY=${DOTS_FETCH_EVERY:-600} # seconds between automatic GitHub checks
+SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+HOST=$(hostname -s)
+
+# ---------- collect ----------
+
+ERR="" STALE="" ROLE="" FEATURES="" SRC="" TOP="" URL="" DEST="$HOME"
+AHEAD=0 BEHIND=0 CHECKED=-1
+INCOMING="" UNPUSHED="" DIRTY="" TO_APPLY="" EDITED="" NOTES=""
+N_INCOMING=0 N_UNPUSHED=0 N_DIRTY=0 N_APPLY=0 N_EDITED=0
+
+nl=$'\n'
+add() { # add VAR line
+	if [ -z "${!1}" ]; then printf -v "$1" '%s' "$2"; else printf -v "$1" '%s\n%s' "${!1}" "$2"; fi
+}
+mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null; }
+with_timeout() { # with_timeout SECONDS cmd... (macOS has no timeout(1))
+	"${@:2}" &
+	local pid=$! w rc
+	(sleep "$1"; kill "$pid") >/dev/null 2>&1 &
+	w=$!
+	wait "$pid"; rc=$?
+	kill "$w" 2>/dev/null; wait "$w" 2>/dev/null
+	return $rc
+}
+
+collect() {
+	command -v "$CZ" >/dev/null 2>&1 || { ERR="chezmoi is not installed"; return; }
+	SRC=$("$CZ" source-path 2>/dev/null) || { ERR="no dotfiles here yet (chezmoi init)"; return; }
+	TOP=$(git -C "$SRC" rev-parse --show-toplevel 2>/dev/null) || { ERR="$SRC is not a git repo"; return; }
+	g() { git -C "$TOP" "$@"; }
+
+	DEST=$("$CZ" target-path 2>/dev/null) || DEST=$HOME
+	URL=$(g remote get-url origin 2>/dev/null | sed -E 's#^git@github.com:#https://github.com/#; s#\.git$##')
+
+	local info
+	info=$("$CZ" execute-template '{{ .role }}|{{ includeTemplate "features" . | fromJson | join " " }}' 2>/dev/null)
+	ROLE=${info%%|*} FEATURES=${info#*|}
+
+	# fetch from GitHub at most every FETCH_EVERY seconds, give up after 20s
+	local gd fh failed now age
+	gd=$(g rev-parse --absolute-git-dir)
+	fh="$gd/FETCH_HEAD" failed="$gd/dots-fetch-failed"
+	now=$(date +%s)
+	age=$FETCH_EVERY
+	[ -f "$fh" ] && age=$((now - $(mtime "$fh")))
+	if [ "${FORCE_FETCH:-0}" = 1 ] || [ "$age" -ge "$FETCH_EVERY" ]; then
+		if with_timeout 20 git -C "$TOP" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=10 fetch --quiet </dev/null >/dev/null 2>&1; then
+			rm -f "$failed"
+		else
+			: >"$failed"
+		fi
+	fi
+	[ -f "$failed" ] && STALE="can't reach GitHub"
+	[ -f "$fh" ] && CHECKED=$((now - $(mtime "$fh")))
+
+	# commits: theirs not pulled, ours not pushed
+	if g rev-parse --abbrev-ref '@{u}' >/dev/null 2>&1; then
+		read -r AHEAD BEHIND <<<"$(g rev-list --left-right --count 'HEAD...@{u}')"
+		local line
+		while IFS=$'\t' read -r subj machine author when; do
+			[ -n "$subj" ] || continue
+			add INCOMING "$subj · ${machine:-${author%% *}} · $when"
+		done <<<"$(g log --format='%s%x09%(trailers:key=Machine,valueonly,separator=)%x09%an%x09%cr' 'HEAD..@{u}')"
+		while IFS= read -r line; do [ -n "$line" ] && add UNPUSHED "$line"; done <<<"$(g log --format='%s' '@{u}..HEAD')"
+	else
+		STALE="${STALE:+$STALE · }no upstream branch"
+	fi
+
+	# repo files edited but not committed
+	while IFS= read -r line; do
+		[ -n "$line" ] && add DIRTY "${line:3}"
+	done <<<"$(g status --porcelain)"
+
+	# chezmoi status: col 1 = changed here since chezmoi wrote it, col 2 = what apply would do
+	local st x y p errf err rc=0
+	errf=$(mktemp "${TMPDIR:-/tmp}/dots.XXXXXX")
+	st=$("$CZ" status 2>"$errf") || rc=$?
+	err=$(cat "$errf"); rm -f "$errf"
+	case $err in *"config file template has changed"*) add NOTES "setup template changed, run: dots init" ;; esac
+	if [ $rc -ne 0 ]; then
+		case $err in *"another instance"* | *timeout*) STALE="${STALE:+$STALE · }chezmoi is busy, check again"; return ;; esac
+		ERR="chezmoi: $(printf '%s' "$err" | grep -v '^$' | grep -v 'warning:' | tail -1 | sed 's/^chezmoi: //')"
+		return
+	fi
+	while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		x=${line:0:1} y=${line:1:1} p=${line:3}
+		[ "$y" = " " ] && continue # nothing for apply to do
+		if [ "$y" = R ]; then p="run $p"; else case $p in /*) ;; *) p="~/$p" ;; esac; fi
+		if [ "$x" = " " ]; then add TO_APPLY "$p"; else add EDITED "$p"; fi
+	done <<<"$st"
+}
+
+count() { [ -z "$1" ] && echo 0 || printf '%s\n' "$1" | wc -l | tr -d ' '; }
+ago() { # seconds -> "3 min ago"
+	local s=$1
+	if [ "$s" -lt 0 ]; then echo "never"
+	elif [ "$s" -lt 90 ]; then echo "just now"
+	elif [ "$s" -lt 5400 ]; then echo "$(((s + 30) / 60)) min ago"
+	elif [ "$s" -lt 129600 ]; then echo "$(((s + 1800) / 3600)) h ago"
+	else echo "$(((s + 43200) / 86400)) days ago"; fi
+}
+summarize() {
+	N_INCOMING=$(count "$INCOMING") N_UNPUSHED=$(count "$UNPUSHED") N_DIRTY=$(count "$DIRTY")
+	N_APPLY=$(count "$TO_APPLY") N_EDITED=$(count "$EDITED")
+	N_UP=$((N_UNPUSHED + N_DIRTY))
+	if [ -n "$ERR" ]; then STATE=error
+	elif [ $((N_INCOMING + N_UP + N_APPLY + N_EDITED)) -eq 0 ] && [ -z "$NOTES" ]; then STATE=ok
+	else STATE=attention; fi
+}
+
+# ---------- output ----------
+
+out_human() {
+	printf 'dotfiles · %s · %s (%s)\n' "$HOST" "${ROLE:-?}" "${FEATURES:-?}"
+	[ -n "$ERR" ] && printf '⚠ %s\n' "$ERR"
+	[ -n "$STALE" ] && printf '⚠ %s · last check %s\n' "$STALE" "$(ago "$CHECKED")"
+	[ -n "$NOTES" ] && printf '%s\n' "$NOTES" | sed 's/^/⚠ /'
+	[ "$STATE" = ok ] && printf '✓ all good · GitHub checked %s\n' "$(ago "$CHECKED")"
+	list() { [ -n "$2" ] && { printf '%s\n' "$1"; printf '%s\n' "$2" | sed 's/^/    /'; }; }
+	list "↓ $N_INCOMING new in the repo (dots update)" "$INCOMING"
+	list "● $N_APPLY to apply (dots diff, dots apply)" "$TO_APPLY"
+	list "✎ $N_EDITED edited here, apply would overwrite (dots save, or dots diff)" "$EDITED"
+	list "↑ $N_UNPUSHED not pushed (dots push)" "$UNPUSHED"
+	list "↑ $N_DIRTY not committed (dots commit)" "$DIRTY"
+	return 0
+}
+
+jstr() { printf '"%s"' "$(printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g; s/	/\\t/g')"; }
+jarr() {
+	local first=1 line
+	printf '['
+	while IFS= read -r line; do
+		[ -n "$line" ] || continue
+		[ $first = 1 ] || printf ','
+		jstr "$line"
+		first=0
+	done <<<"$1"
+	printf ']'
+}
+out_json() {
+	printf '{"machine":%s,"role":%s,"features":%s,"state":%s,' "$(jstr "$HOST")" "$(jstr "$ROLE")" "$(jarr "${FEATURES// /$nl}")" "$(jstr "$STATE")"
+	printf '"error":%s,"stale":%s,"notes":%s,"checked_seconds_ago":%s,' "$(jstr "$ERR")" "$(jstr "$STALE")" "$(jarr "$NOTES")" "$CHECKED"
+	printf '"incoming":%s,"to_apply":%s,"edited_here":%s,"unpushed":%s,"uncommitted":%s,"repo":%s}\n' \
+		"$(jarr "$INCOMING")" "$(jarr "$TO_APPLY")" "$(jarr "$EDITED")" "$(jarr "$UNPUSHED")" "$(jarr "$DIRTY")" "$(jstr "$URL")"
+}
+
+out_swiftbar() {
+	local mono="font=Menlo size=12" dim="color=gray size=12" t="" color="" body=0
+	sep() { [ $body = 1 ] && echo "---"; body=1; } # separator between sections, never two in a row
+	local act="bash=\"$SELF\" terminal=true"
+	local bg="bash=\"$SELF\" terminal=false refresh=true"
+
+	# menu bar title
+	if [ "$STATE" = error ]; then
+		echo ":exclamationmark.triangle: | sfcolor=#d70015"
+	elif [ "$STATE" = ok ]; then
+		if [ -n "$STALE" ]; then echo ":wifi.slash: | sfcolor=gray"; else echo ":checkmark.circle:"; fi
+	else
+		[ "$N_INCOMING" -gt 0 ] && t="$t ↓$N_INCOMING" color="#0a64d6"
+		[ "$N_APPLY" -gt 0 ] && t="$t ●$N_APPLY" color="#c75c00"
+		[ "$N_EDITED" -gt 0 ] && t="$t ✎$N_EDITED" color="#8944ab"
+		[ "$N_UP" -gt 0 ] && t="$t ↑$N_UP"
+		if [ -z "$t" ]; then echo ":exclamationmark.circle: | sfcolor=#c75c00"
+		elif [ -n "$color" ]; then echo "${t# } | color=$color"
+		else echo "${t# }"; fi
+	fi
+
+	echo "---"
+	echo "dotfiles · $HOST · ${ROLE:-?} | $dim"
+	[ -n "$FEATURES" ] && echo "${FEATURES// / · } | $dim"
+	echo "---"
+
+	if [ -n "$ERR" ]; then
+		sep
+		echo "⚠ $ERR | color=#d70015 length=60"
+		echo "Show details… | $act param1=status param2=--pause"
+	fi
+	if [ "$STATE" = ok ]; then
+		sep
+		echo "✓ all good | color=#248a3d"
+		echo "GitHub checked $(ago "$CHECKED") | $mono"
+	fi
+	if [ -n "$STALE" ]; then
+		[ "$STATE" = ok ] || sep
+		echo "$STALE · last check $(ago "$CHECKED") | color=gray"
+	fi
+	if [ -n "$NOTES" ]; then
+		sep
+		while IFS= read -r line; do echo "⚠ $line | color=#c75c00"; done <<<"$NOTES"
+		echo "Run dots init… | $act param1=init param2=--pause"
+	fi
+
+	local line
+	if [ "$N_INCOMING" -gt 0 ]; then
+		sep
+		echo "↓ $N_INCOMING new in the repo | color=#0a64d6"
+		while IFS= read -r line; do echo "$line | $mono length=60"; done <<<"$INCOMING"
+		echo "Preview changes… | $act param1=preview param2=--pause"
+		echo "Pull and apply… | $act param1=update param2=--pause"
+	fi
+	if [ "$N_APPLY" -gt 0 ]; then
+		sep
+		echo "● $N_APPLY to apply | color=#c75c00"
+		while IFS= read -r line; do
+			case $line in "run "*) echo "$line | $mono" ;; *) echo "$line | $mono $act param1=diff param2=\"${line/#\~/$DEST}\" param3=--pause" ;; esac
+		done <<<"$TO_APPLY"
+		echo "Show diff… | $act param1=diff param2=--pause"
+		echo "Apply… | $act param1=apply param2=--pause"
+	fi
+	if [ "$N_EDITED" -gt 0 ]; then
+		sep
+		echo "✎ $N_EDITED edited here, not in the repo | color=#8944ab"
+		while IFS= read -r line; do echo "$line | $mono $act param1=diff param2=\"${line/#\~/$DEST}\" param3=--pause"; done <<<"$EDITED"
+		echo "Save to repo | $bg param1=save"
+	fi
+	if [ "$N_UP" -gt 0 ]; then
+		sep
+		echo "↑ $N_UP not uploaded"
+		[ -n "$UNPUSHED" ] && while IFS= read -r line; do echo "$line · not pushed | $mono length=60"; done <<<"$UNPUSHED"
+		[ -n "$DIRTY" ] && while IFS= read -r line; do echo "${line#home/} · not committed | $mono length=60"; done <<<"$DIRTY"
+		[ -n "$DIRTY" ] && echo "Commit… | $act param1=commit param2=--pause"
+		[ -n "$UNPUSHED" ] && echo "Push | $bg param1=push"
+	fi
+
+	echo "---"
+	[ -n "$URL" ] && echo "Open repo on GitHub | href=$URL"
+	[ -n "$TOP" ] && echo "Open repo folder | bash=/usr/bin/open param1=\"$TOP\" terminal=false"
+	echo "Check now | $bg param1=fetch"
+}
+
+# ---------- actions ----------
+
+refresh_menu() { pgrep -x SwiftBar >/dev/null 2>&1 && open -g 'swiftbar://refreshplugin?name=dotfiles' 2>/dev/null; true; }
+pause() { [ "$PAUSE" = 1 ] && { printf '\n[done, press return to close] '; read -r _; }; true; }
+src_top() { git -C "$("$CZ" source-path)" rev-parse --show-toplevel; }
+
+PAUSE=0
+args=()
+for a in "$@"; do if [ "$a" = --pause ]; then PAUSE=1; else args+=("$a"); fi; done
+set -- "${args[@]+"${args[@]}"}"
+cmd=${1:-status}
+[ $# -gt 0 ] && shift
+
+case $cmd in
+status | "") collect; summarize; out_human; pause ;;
+json) collect; summarize; out_json ;;
+swiftbar) collect; summarize; out_swiftbar ;;
+fetch) FORCE_FETCH=1 collect; summarize; [ "$PAUSE" = 1 ] && out_human; refresh_menu; pause ;;
+preview)
+	t=$(src_top)
+	git -C "$t" log --format='%C(yellow)%h%Creset %s %C(dim)(%cr)%Creset' 'HEAD..@{u}'
+	git -C "$t" diff --stat 'HEAD...@{u}'
+	git -C "$t" diff 'HEAD...@{u}'
+	pause ;;
+diff) "$CZ" diff "$@"; pause ;;
+init) "$CZ" init "$@"; refresh_menu; pause ;;
+apply) "$CZ" apply -v "$@"; refresh_menu; pause ;;
+update) "$CZ" update -v "$@"; refresh_menu; pause ;;
+save) "$CZ" re-add "$@"; refresh_menu ;;
+commit)
+	t=$(src_top)
+	git -C "$t" status --short
+	if [ -z "$(git -C "$t" status --porcelain)" ]; then echo "nothing to commit"; pause; exit 0; fi
+	printf 'commit message: '
+	read -r msg
+	if [ -n "$msg" ]; then
+		git -C "$t" add -A && git -C "$t" commit -q -m "$msg" --trailer "Machine: $HOST" && git -C "$t" log --oneline -1
+	else
+		echo "no message, nothing committed"
+	fi
+	refresh_menu; pause ;;
+push) git -C "$(src_top)" push --quiet; refresh_menu ;;
+help | -h | --help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//' ;;
+*) echo "dots: unknown command '$cmd' (try: dots help)" >&2; exit 2 ;;
+esac

@@ -7,3 +7,16 @@
 role = {{ $role | quote }}
 add = {{ $add | quote }}
 drop = {{ $drop | quote }}
+
+# refresh the SwiftBar dotfiles menu (feature "menubar") after anything that changes state
+[hooks.apply.post]
+command = "/bin/sh"
+args = ["-c", "pgrep -x SwiftBar >/dev/null 2>&1 && (sleep 2; open -g 'swiftbar://refreshplugin?name=dotfiles') >/dev/null 2>&1 & true"]
+
+[hooks.update.post]
+command = "/bin/sh"
+args = ["-c", "pgrep -x SwiftBar >/dev/null 2>&1 && (sleep 2; open -g 'swiftbar://refreshplugin?name=dotfiles') >/dev/null 2>&1 & true"]
+
+[hooks.re-add.post]
+command = "/bin/sh"
+args = ["-c", "pgrep -x SwiftBar >/dev/null 2>&1 && (sleep 2; open -g 'swiftbar://refreshplugin?name=dotfiles') >/dev/null 2>&1 & true"]

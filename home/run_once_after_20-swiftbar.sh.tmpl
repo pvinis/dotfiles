@@ -1,0 +1,12 @@
+{{- $on := includeTemplate "features" . | fromJson -}}
+{{- if and (eq .chezmoi.os "darwin") (has "menubar" $on) -}}
+#!/bin/sh
+# SwiftBar: plugin folder ~/.config/swiftbar and Ghostty for click actions,
+# only where not set yet, then start it if it isn't running.
+# runs once per machine. never overrides settings you picked yourself.
+dir="$HOME/.config/swiftbar"
+mkdir -p "$dir"
+defaults read com.ameba.SwiftBar PluginDirectory >/dev/null 2>&1 || defaults write com.ameba.SwiftBar PluginDirectory "$dir"
+defaults read com.ameba.SwiftBar Terminal >/dev/null 2>&1 || defaults write com.ameba.SwiftBar Terminal Ghostty
+pgrep -x SwiftBar >/dev/null 2>&1 || open -g -a SwiftBar 2>/dev/null || true
+{{ end -}}
